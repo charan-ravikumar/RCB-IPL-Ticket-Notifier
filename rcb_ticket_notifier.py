@@ -128,8 +128,8 @@ def rapid_alert_tickets():
 def rapid_alert_site_down(check_num, driver):
     """
     Fire rapid alerts when site is down.
-    Re-checks the page between each alert — stops early if site recovers.
-    Returns True if site came back up during the blast, False otherwise.
+    Re-checks the page between each alert — stops early if the site recovers or tickets appear.
+    Returns True if the main loop should check again at once, False if the site is still down.
     """
     log(f"🚨 Firing up to {NUM_ALERTS} rapid alerts — SITE UNREACHABLE!")
     for i in range(1, NUM_ALERTS + 1):
@@ -143,7 +143,11 @@ def rapid_alert_site_down(check_num, driver):
 
             # ── Re-check if site recovered ────────────────────────────────────
             log(f"   🔄 Re-checking site before alert {i+1}...")
-            _, page_healthy, load_error, _, _ = check_for_tickets(driver)
+            tickets_found, page_healthy, load_error, _, _ = check_for_tickets(driver)
+
+            if tickets_found:
+                log("   🎟️  Tickets appeared during the outage alerts.")
+                return True  # the main loop sends the real alert
 
             if not load_error and page_healthy:
                 log(f"   ✅ Site RECOVERED after alert {i}/{NUM_ALERTS}! Stopping alert blast.")
@@ -193,6 +197,10 @@ def load_page(driver):
     except Exception as e:
         log(f"⚠️  Could not load the page: {e}")
 
+def first_match(needles, page_text):
+    """The first of ``needles`` found in the upper-cased page text, or None."""
+    return next((needle for needle in needles if needle.upper() in page_text), None)
+
 def check_for_tickets(driver):
     """
     Refresh the page and look for health and trigger texts.
@@ -206,21 +214,10 @@ def check_for_tickets(driver):
         time.sleep(5)  # give JavaScript time to render
         page_text = driver.find_element(By.TAG_NAME, "body").text.upper()
 
-        matched_health = None
-        for h in HEALTH_CHECKS:
-            if h.upper() in page_text:
-                matched_health = h
-                break
-        page_healthy = matched_health is not None
+        matched_health = first_match(HEALTH_CHECKS, page_text)
+        matched_trigger = first_match(TRIGGER_TEXTS, page_text)
 
-        matched_trigger = None
-        for trigger in TRIGGER_TEXTS:
-            if trigger.upper() in page_text:
-                matched_trigger = trigger
-                break
-        tickets_found = matched_trigger is not None
-
-        return tickets_found, page_healthy, False, matched_trigger, matched_health
+        return matched_trigger is not None, matched_health is not None, False, matched_trigger, matched_health
 
     except Exception as e:
         log(f"⚠️  Error during page check: {e}")
@@ -270,12 +267,21 @@ def main():
 
             tickets_found, page_healthy, load_error, matched_trigger, matched_health = check_for_tickets(driver)
 
+            # ── Tickets found — fire rapid alerts and stop ────────────────────
+            # Checked first: a page that shows the tickets matters more than one that looks unfamiliar.
+            if tickets_found:
+                log(f"🎟️  {MATCH_NAME} TICKETS ARE LIVE! Matched: '{matched_trigger}'.")
+                rapid_alert_tickets()
+                log("✅ All ticket alerts sent. Stopping script.")
+                break
+
             # ── Site completely unreachable ───────────────────────────────────
-            if load_error:
+            elif load_error:
                 log(f"⚠️  Load error on check #{checks_done} — site unreachable!")
                 if not site_was_down:
-                    recovered = rapid_alert_site_down(checks_done, driver)
-                    site_was_down = not recovered
+                    if rapid_alert_site_down(checks_done, driver):
+                        continue
+                    site_was_down = True
                 else:
                     notify(
                         sms_body=f"⚠️ RCB site still DOWN on check #{checks_done}. Check manually: {URL}",
@@ -294,8 +300,9 @@ def main():
             elif not page_healthy:
                 log(f"🚨 Health check FAILED on check #{checks_done} — page may not be rendering correctly.")
                 if not site_was_down:
-                    recovered = rapid_alert_site_down(checks_done, driver)
-                    site_was_down = not recovered
+                    if rapid_alert_site_down(checks_done, driver):
+                        continue
+                    site_was_down = True
                 else:
                     notify(
                         sms_body=f"🚨 RCB site health check still FAILING on check #{checks_done}. Check manually: {URL}",
@@ -303,13 +310,6 @@ def main():
                     )
                 time.sleep(get_interval())
                 continue
-
-            # ── Tickets found — fire rapid alerts and stop ────────────────────
-            elif tickets_found:
-                log(f"🎟️  {MATCH_NAME} TICKETS ARE LIVE! Matched: '{matched_trigger}'.")
-                rapid_alert_tickets()
-                log("✅ All ticket alerts sent. Stopping script.")
-                break
 
             # ── All good — site healthy, no tickets yet ───────────────────────
             else:
