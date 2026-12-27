@@ -46,8 +46,8 @@ IPL tickets can sell out quickly. This script keeps an eye on the [RCB ticket pa
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/charan-ravikumar/RCB-Ticket-Notifier.git
-cd RCB-Ticket-Notifier
+git clone https://github.com/charan-ravikumar/RCB-IPL-Ticket-Notifier.git
+cd RCB-IPL-Ticket-Notifier
 
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -207,6 +207,7 @@ flowchart TD
 ├── find_api_endpoints.py    # Optional developer helper
 ├── .env.example             # Configuration template
 ├── requirements.txt         # Python dependencies
+├── tests/                   # The alert decisions, tested without a browser or Twilio
 └── README.md
 ```
 
@@ -256,3 +257,11 @@ Credentials and phone numbers belong in `.env`, which git ignores. If a token is
 **Ee Sala Cup Namde! 🔴⚫**
 
 </div>
+
+## 🧪 Tests
+
+```bash
+pip install pytest && pytest -q
+```
+
+They run the watch loop over scripted pages, including the case that matters most: tickets on sale on a page that no longer looks healthy must send "tickets live", not "site down".
